@@ -24,8 +24,13 @@ VERSION="$(sed -n '/^  project:/,/^  [a-z]/s/^ *version: *"\(.*\)"/\1/p' "$YAML"
 [[ -n "$VERSION" ]] || { echo "Versie niet gevonden in $YAML" >&2; exit 1; }
 echo "Versie: $VERSION"
 
-(cd "$SRC" && esphome compile tech-l8-bridge.yaml)
-BUILD="$SRC/.esphome/build/tech-l8-bridge/build"
+LOG="$(mktemp)"
+(cd "$SRC" && esphome compile tech-l8-bridge.yaml) 2>&1 | tee "$LOG"
+# De buildmap kan buiten $SRC liggen (symlink/mount): haal hem uit de uitvoer van esphome.
+OTA_PATH="$(sed -n 's/.*Created: \(.*firmware\.ota\.bin\).*/\1/p' "$LOG" | tail -1)"
+rm -f "$LOG"
+[[ -f "$OTA_PATH" ]] || { echo "firmware.ota.bin niet gevonden na compileren" >&2; exit 1; }
+BUILD="$(dirname "$OTA_PATH")"
 
 rm -rf "$DIST"; mkdir -p "$DIST"
 cp "$BUILD/firmware.ota.bin"     "$DIST/tech-l8-bridge.ota.bin"
