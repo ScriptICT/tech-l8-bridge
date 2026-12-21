@@ -55,5 +55,10 @@ BOOT zit achter het gaatje in het deksel (gebruik een paperclip).
 ## Ondersteuning
 Vragen of problemen? Open een *Issue* in deze repository of neem contact op met de verkoper.
 
-## Licentie
-De firmware wordt als binary verspreid. Hardware en documentatie: alle rechten voorbehouden, tenzij anders vermeld.
+## Licentie en broncode
+**Firmware** (ESPHome-configuratie en de `.h`-bestanden in deze repository): GNU General Public License v3.0, zie `LICENSE`.
+ESPHome is zelf deels GPL-3.0 (C++) en deels MIT (Python). Bouwen: `esphome compile tech-l8-bridge.yaml`.
+
+**Hardware** (printplaat, schema, behuizing) en documentatie: alle rechten voorbehouden. De hardware-ontwerpen zijn niet gepubliceerd.
+
+Onafhankelijk hobbyproject, niet gelieerd aan TECH Sterowniki. TECH en L-8 zijn handelsmerken van de rechthebbende.

@@ -1,0 +1,65 @@
+# Eén zone van de L-8 voor de printplaatfirmware (tech-l8-bridge.yaml in de hoofdmap).
+# vars: n = zonenummer 1-8, z = n - 1, name = zonenaam.
+# De ids (zone<n>_temp enz.) worden in on_boot en de intervallen van tech-l8-bridge.yaml gebruikt.
+sensor:
+  - platform: template
+    name: "${name} temperatuur"
+    id: zone${n}_temp
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+  - platform: template
+    name: "${name} setpoint"
+    id: zone${n}_set
+    unit_of_measurement: "°C"
+    device_class: temperature
+    accuracy_decimals: 1
+  - platform: template
+    name: "${name} luchtvochtigheid"
+    id: zone${n}_hum
+    unit_of_measurement: "%"
+    device_class: humidity
+    state_class: measurement
+    accuracy_decimals: 0
+  - platform: template
+    name: "${name} batterij"
+    id: zone${n}_batt
+    unit_of_measurement: "%"
+    device_class: battery
+    state_class: measurement
+    accuracy_decimals: 0
+    entity_category: diagnostic
+  - platform: template
+    name: "${name} bereik"
+    id: zone${n}_range
+    unit_of_measurement: "%"
+    icon: mdi:signal
+    state_class: measurement
+    accuracy_decimals: 0
+    entity_category: diagnostic
+
+binary_sensor:
+  - platform: template
+    name: "${name} verwarmt"
+    id: zone${n}_heat
+    device_class: heat
+
+# Niet optimistisch: de waarde volgt wat de L-8 meldt (LISTWY 101).
+# Grenzen uit MI-records 947-951: min 5,0, max 35,0.
+number:
+  - platform: template
+    name: "${name} gewenste temperatuur"
+    id: zone${n}_set_num
+    unit_of_measurement: "°C"
+    device_class: temperature
+    mode: box
+    min_value: 5
+    max_value: 35
+    step: 0.1
+    optimistic: false
+    set_action:
+      - script.execute:
+          id: zone_request
+          zone: ${z}
+          temp: !lambda return x;

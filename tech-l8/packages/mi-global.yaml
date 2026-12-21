@@ -1,0 +1,75 @@
+# Algemene installateursmenu-instellingen van de L-8 (MI-records). Schrijven via include/tech_mi.h.
+number:
+  - platform: template
+    name: "Max. luchtvochtigheid"
+    id: mi_max_humidity
+    entity_category: config
+    unit_of_measurement: "%"
+    mode: box
+    min_value: 50
+    max_value: 100
+    step: 1
+    update_interval: 5s
+    lambda: return tech_mi::number(537, 1.0f);
+    set_action:
+      - lambda: tech_mi::request(537, (int) lroundf(x));
+  - platform: template
+    name: "Vertraging pomp"
+    id: mi_delay_pump
+    entity_category: config
+    unit_of_measurement: "s"
+    mode: box
+    min_value: 0
+    max_value: 600
+    step: 1
+    update_interval: 5s
+    lambda: return tech_mi::number(524, 1.0f);
+    set_action:
+      - lambda: tech_mi::request(524, (int) lroundf(x));
+  - platform: template
+    name: "Vertraging ketelcontact"
+    id: mi_delay_contact
+    entity_category: config
+    unit_of_measurement: "s"
+    mode: box
+    min_value: 0
+    max_value: 600
+    step: 1
+    update_interval: 5s
+    lambda: return tech_mi::number(525, 1.0f);
+    set_action:
+      - lambda: tech_mi::request(525, (int) lroundf(x));
+
+switch:
+  - platform: template
+    name: "Pomp anti-stop"
+    id: mi_pump_antistop
+    entity_category: config
+    restore_mode: DISABLED  # anders voert de switch bij opstarten turn_off_action uit
+    icon: mdi:pump
+    lambda: return tech_mi::boolean(538);
+    turn_on_action:
+      - lambda: tech_mi::request(538, 1);
+    turn_off_action:
+      - lambda: tech_mi::request(538, 0);
+
+select:
+  - platform: template
+    name: "Verwarmen of koelen"
+    id: mi_heat_cool_mode
+    entity_category: config
+    icon: mdi:sun-snowflake-variant
+    options: ["Verwarmen", "Koelen", "Automatisch"]
+    update_interval: 5s
+    lambda: |-
+      static const char *const names[] = {"Verwarmen", "Koelen", "Automatisch"};
+      if (!tech_mi::has(529))
+        return {};
+      int v = tech_mi::get(529);
+      if (v < 0 || v > 2)
+        return {};
+      return std::string(names[v]);
+    set_action:
+      - lambda: |-
+          int v = (x == "Verwarmen") ? 0 : (x == "Koelen") ? 1 : 2;
+          tech_mi::request(529, v);

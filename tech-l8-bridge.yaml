@@ -1,0 +1,405 @@
+# Firmware voor de TECH L-8 bridge (ESP32-C3-WROOM-02).
+# Algemene versie voor elk exemplaar: geen wifi-gegevens of kamernamen erin.
+#
+# Pinnen: RX GPIO4, TX GPIO5, LED GPIO7, BOOT GPIO9.
+#
+# Eerste start, wifi instellen (een van drie):
+#   - Hotspot "TECH L-8 Bridge xxxxxx" -> pagina opent vanzelf -> netwerk kiezen.
+#   - USB-C aan een computer -> https://web.esphome.io -> "Connect" -> wifi.
+#   - Bluetooth (Improv) vanuit Home Assistant of de app, BOOT indrukken om toe te staan.
+# BOOT 10 s vasthouden = fabrieksinstellingen (wifi en instellingen gewist).
+#
+# Zonenamen: standaard "Zone 1" .. "Zone 8"; hernoem in Home Assistant, of
+# overschrijf de substitutions hieronder voor een eigen build.
+#
+# Zelf aanpassen voor jouw eigen exemplaar (voorbeeld):
+#   packages:
+#     bridge: !include tech-l8-bridge.yaml
+#   substitutions:
+#     zone1_name: Studie
+#   wifi: {ssid: ..., password: ...}
+
+substitutions:
+  zone1_name: Zone 1
+  zone2_name: Zone 2
+  zone3_name: Zone 3
+  zone4_name: Zone 4
+  zone5_name: Zone 5
+  zone6_name: Zone 6
+  zone7_name: Zone 7
+  zone8_name: Zone 8
+
+esphome:
+  name: tech-l8-bridge
+  friendly_name: TECH L-8 Bridge
+  # Elk exemplaar een eigen naam (tech-l8-bridge-a1b2c3), zodat er meerdere in één netwerk kunnen.
+  name_add_mac_suffix: true
+  project:
+    name: diy.tech-l8-bridge
+    version: "0.2.2"
+  includes:
+    - tech-l8/include/tech_l8_bridge.h  # vóór tech_l8.h: zenden via hardware-UART
+    - tech-l8/include/tech_l8.h
+    - tech-l8/include/tech_st505.h
+    - tech-l8/include/tech_mi.h
+  on_boot:
+    priority: 600
+    then:
+      - lambda: |-
+          using namespace tech_st505;
+          tech_tx_setup();
+          emu().set_uart(id(uart_tech));
+          emu().tx_hook = [](const std::vector<uint8_t> &f) { tech_tx_frame(id(uart_tech), f); };
+          uint8_t mac[6];
+          esphome::get_mac_address_raw(mac);
+          emu().set_mac(mac);
+          emu().set_read_interval(1000);
+          emu().set_dump(false);
+          emu().on_link = [](bool up) { id(emu_link).publish_state(up); };
+          emu().on_record = [](const std::string &kind, const Record &r) {
+            if (kind == "MI") {
+              tech_mi::on_record(r);
+              return;
+            }
+            if (kind != "LISTWY")
+              return;
+            // LISTWY-record type 102 = zonemodus: <100+zone>,<120+zone>,102,<modus>,<tijd>,<setpoint x10>,<schedIdx>
+            // Bewaren, want schrijven stuurt modus/tijd/schedIdx ongewijzigd terug.
+            if (r.num(2) == 102) {
+              int zi = (int) r.num(0, -1) - 100;
+              if (zi < 0 || zi > 7 || !r.has(6))
+                return;
+              id(zone_mode)[zi] = (int) r.num(3);
+              id(zone_time)[zi] = (int) r.num(4);
+              id(zone_sched)[zi] = (int) r.num(6);
+              return;
+            }
+            // LISTWY-record type 101 = zonestatus:
+            //   <id>,<ouder>,101,<zone 0-7>,<temp x10>,<setpoint x10>,<verwarmt 0/1>,?,<bereik %>,<batterij %>,?,1,<vocht %>
+            if (r.num(2) != 101)
+              return;
+            static sensor::Sensor *const temps[8] = {id(zone1_temp), id(zone2_temp), id(zone3_temp), id(zone4_temp),
+                                                     id(zone5_temp), id(zone6_temp), id(zone7_temp), id(zone8_temp)};
+            static sensor::Sensor *const sets[8] = {id(zone1_set), id(zone2_set), id(zone3_set), id(zone4_set),
+                                                    id(zone5_set), id(zone6_set), id(zone7_set), id(zone8_set)};
+            static binary_sensor::BinarySensor *const heats[8] = {
+                id(zone1_heat), id(zone2_heat), id(zone3_heat), id(zone4_heat),
+                id(zone5_heat), id(zone6_heat), id(zone7_heat), id(zone8_heat)};
+            static sensor::Sensor *const ranges[8] = {id(zone1_range), id(zone2_range), id(zone3_range),
+                                                      id(zone4_range), id(zone5_range), id(zone6_range),
+                                                      id(zone7_range), id(zone8_range)};
+            static sensor::Sensor *const batts[8] = {id(zone1_batt), id(zone2_batt), id(zone3_batt),
+                                                     id(zone4_batt), id(zone5_batt), id(zone6_batt),
+                                                     id(zone7_batt), id(zone8_batt)};
+            static sensor::Sensor *const hums[8] = {id(zone1_hum), id(zone2_hum), id(zone3_hum), id(zone4_hum),
+                                                    id(zone5_hum), id(zone6_hum), id(zone7_hum), id(zone8_hum)};
+            static number::Number *const set_nums[8] = {id(zone1_set_num), id(zone2_set_num), id(zone3_set_num),
+                                                        id(zone4_set_num), id(zone5_set_num), id(zone6_set_num),
+                                                        id(zone7_set_num), id(zone8_set_num)};
+            float z = r.num(3);
+            if (std::isnan(z) || z < 0 || z > 7)
+              return;
+            int i = (int) z;
+            temps[i]->publish_state(r.temp(4));
+            sets[i]->publish_state(r.temp(5));
+            int sp10 = (int) r.num(5, -1);
+            if (sp10 > 0)
+              set_nums[i]->publish_state(sp10 / 10.0f);
+            if (id(zone_pend)[i] >= 0 && id(zone_pend)[i] == sp10) {
+              ESP_LOGI("zone_set", "Zone %d setpoint %.1f bevestigd door L-8", i + 1, sp10 / 10.0f);
+              id(zone_pend)[i] = -1;
+            }
+            heats[i]->publish_state(r.flag(6));
+            float range = r.num(8);
+            ranges[i]->publish_state(range >= 0 ? range : NAN);  // -1/-2 = geen thermostaat
+            float batt = r.num(9);
+            batts[i]->publish_state(batt >= 0 ? batt : NAN);
+            float hum = r.num(12);
+            hums[i]->publish_state(r.temp(4) == r.temp(4) && hum >= 0 ? hum : NAN);  // geen sensor -> NAN
+          };
+
+esp32:
+  board: esp32-c3-devkitm-1
+  variant: esp32c3
+
+logger:
+  level: DEBUG
+  # Logs via de ingebouwde USB van de C3 (USB-C).
+  hardware_uart: USB_SERIAL_JTAG
+  logs:
+    # De ruwe busframes alleen bij foutzoeken: zet dit op DEBUG.
+    uart_debug: INFO
+
+# Home Assistant-API. Zonder vaste sleutel: elk exemplaar zou anders dezelfde hebben.
+api:
+
+ota:
+  - platform: esphome
+  - platform: http_request
+
+# Automatische updates: Home Assistant toont een Update-entiteit zodra er een nieuwere versie staat.
+# Wifi-gegevens (NVS) blijven bij een OTA-update behouden. Verander 'name' nooit tussen releases.
+http_request:
+  verify_ssl: true
+  timeout: 30s
+
+update:
+  - platform: http_request
+    name: "Firmware"
+    source: https://github.com/ScriptICT/tech-l8-bridge/releases/latest/download/manifest.json
+    update_interval: 12h
+
+wifi:
+  # Geen netwerk ingebouwd: de eerste keer start de hotspot.
+  ap:
+    ssid: "TECH L-8 Bridge"
+  # Wifi-wachtwoord dat via hotspot/USB/Bluetooth is ingesteld blijft bewaard.
+
+captive_portal:
+
+# Wifi instellen via USB-C (web.esphome.io) ...
+improv_serial:
+
+# ... of via Bluetooth; BOOT indrukken om toe te staan.
+improv_ble:
+  authorizer: boot_button
+
+status_led:
+  pin: GPIO7
+
+packages:
+  web: !include tech-l8/packages/web-bridge.yaml  # geen wachtwoord in de firmware
+  # mqtt: !include tech-l8/packages/mqtt.yaml   # voor Domoticz/openHAB/ioBroker/Homey
+  zone1: !include {file: tech-l8/packages/zone.yaml, vars: {n: 1, z: 0, name: "${zone1_name}"}}
+  zone2: !include {file: tech-l8/packages/zone.yaml, vars: {n: 2, z: 1, name: "${zone2_name}"}}
+  zone3: !include {file: tech-l8/packages/zone.yaml, vars: {n: 3, z: 2, name: "${zone3_name}"}}
+  zone4: !include {file: tech-l8/packages/zone.yaml, vars: {n: 4, z: 3, name: "${zone4_name}"}}
+  zone5: !include {file: tech-l8/packages/zone.yaml, vars: {n: 5, z: 4, name: "${zone5_name}"}}
+  zone6: !include {file: tech-l8/packages/zone.yaml, vars: {n: 6, z: 5, name: "${zone6_name}"}}
+  zone7: !include {file: tech-l8/packages/zone.yaml, vars: {n: 7, z: 6, name: "${zone7_name}"}}
+  zone8: !include {file: tech-l8/packages/zone.yaml, vars: {n: 8, z: 7, name: "${zone8_name}"}}
+  mi_global: !include tech-l8/packages/mi-global.yaml
+  mi_zone1: !include {file: tech-l8/packages/mi-zone.yaml, vars: {z: 0, room: "${zone1_name}"}}
+  mi_zone2: !include {file: tech-l8/packages/mi-zone.yaml, vars: {z: 1, room: "${zone2_name}"}}
+  mi_zone3: !include {file: tech-l8/packages/mi-zone.yaml, vars: {z: 2, room: "${zone3_name}"}}
+  mi_zone4: !include {file: tech-l8/packages/mi-zone.yaml, vars: {z: 3, room: "${zone4_name}"}}
+  mi_zone5: !include {file: tech-l8/packages/mi-zone.yaml, vars: {z: 4, room: "${zone5_name}"}}
+  mi_zone6: !include {file: tech-l8/packages/mi-zone.yaml, vars: {z: 5, room: "${zone6_name}"}}
+  mi_zone7: !include {file: tech-l8/packages/mi-zone.yaml, vars: {z: 6, room: "${zone7_name}"}}
+  mi_zone8: !include {file: tech-l8/packages/mi-zone.yaml, vars: {z: 7, room: "${zone8_name}"}}
+
+# RJ12 pin 3 -> R5 4k7 -> Q1 -> GPIO4; GPIO5 -> R8 4k7 -> Q2 -> RJ12 pin 1.
+# GPIO5 hoog = Q2 aan = lijn 0 V = mark; UART-rust (hoog) houdt de lijn dus laag, zoals de L-8 wil.
+uart:
+  id: uart_tech
+  rx_pin:
+    number: GPIO4
+    inverted: false
+  tx_pin:
+    number: GPIO5
+    inverted: false
+  baud_rate: 9600
+  debug:
+    direction: BOTH
+    after:
+      timeout: 20ms
+    sequence:
+      - lambda: |-
+          UARTDebug::log_hex(direction, bytes, ' ');
+          if (direction == uart::UART_DIRECTION_RX)
+            id(last_rx_ms) = millis();
+
+globals:
+  - id: last_rx_ms
+    type: uint32_t
+    initial_value: '0'
+  # Zonemodus uit LISTWY-record 102 (-1 = nog niet ontvangen)
+  - id: zone_mode
+    type: std::array<int, 8>
+    initial_value: '{-1, -1, -1, -1, -1, -1, -1, -1}'
+  - id: zone_time
+    type: std::array<int, 8>
+    initial_value: '{-1, -1, -1, -1, -1, -1, -1, -1}'
+  - id: zone_sched
+    type: std::array<int, 8>
+    initial_value: '{-1, -1, -1, -1, -1, -1, -1, -1}'
+  # Openstaande schrijfopdracht per zone: setpoint x10 (-1 = geen), tijdstip en pogingen
+  - id: zone_pend
+    type: std::array<int, 8>
+    initial_value: '{-1, -1, -1, -1, -1, -1, -1, -1}'
+  - id: zone_pend_at
+    type: std::array<uint32_t, 8>
+    initial_value: '{0, 0, 0, 0, 0, 0, 0, 0}'
+  - id: zone_pend_tries
+    type: std::array<int, 8>
+    initial_value: '{0, 0, 0, 0, 0, 0, 0, 0}'
+
+interval:
+  # Openstaande schrijfopdrachten voor installateursmenu-instellingen (tech_mi.h)
+  - interval: 5s
+    then:
+      - lambda: tech_mi::tick(id(emu_on).state && tech_st505::emu().linked);
+  # Openstaande setpoint-schrijfopdrachten: niet bevestigd binnen 30 s -> opnieuw (max 10 pogingen, ~5 min).
+  - interval: 10s
+    then:
+      - lambda: |-
+          static number::Number *const set_nums[8] = {id(zone1_set_num), id(zone2_set_num), id(zone3_set_num),
+                                                      id(zone4_set_num), id(zone5_set_num), id(zone6_set_num),
+                                                      id(zone7_set_num), id(zone8_set_num)};
+          for (int z = 0; z < 8; z++) {
+            if (id(zone_pend)[z] < 0)
+              continue;
+            if (id(zone_pend_tries)[z] > 0 && millis() - id(zone_pend_at)[z] < 30000)
+              continue;
+            if (id(zone_pend_tries)[z] >= 10) {
+              ESP_LOGW("zone_set", "Zone %d: setpoint %.1f niet bevestigd na 10 pogingen, opgegeven", z + 1,
+                       id(zone_pend)[z] / 10.0f);
+              id(zone_pend)[z] = -1;
+              if (set_nums[z]->has_state())
+                set_nums[z]->publish_state(set_nums[z]->state);
+              continue;
+            }
+            id(zone_write).execute(z);
+          }
+  # Wekken: hoort de ESP 20 s niets, dan elke 10 s een start-communicatieframe.
+  - interval: 10s
+    then:
+      - lambda: |-
+          if (id(emu_on).state && millis() - id(last_rx_ms) > 20000) {
+            ESP_LOGW("tech_wake", "Bus %u s stil - start-communicatie sturen", (unsigned) ((millis() - id(last_rx_ms)) / 1000));
+            tech_send(id(uart_tech), "FFF4 0400 0008 0101 0000 0001 0001");
+          }
+  # De L-8 stuurt zonedata alleen tijdens de registratie; daarom elke 2 min opnieuw doorlopen.
+  - interval: 2min
+    then:
+      - lambda: |-
+          if (id(emu_on).state && tech_st505::emu().linked)
+            tech_st505::emu().queue_init();
+  - interval: 10ms
+    then:
+      - lambda: |-
+          if (id(emu_on).state) {
+            tech_st505::emu().loop();
+          } else {
+            uint8_t b;
+            while (id(uart_tech).available() && id(uart_tech).read_byte(&b)) {
+            }
+          }
+
+script:
+  # Zone-setpoint schrijven: transfer type 0x0049 met
+  # <LISTWY|1.0.0|0|<100+zone>,<modus>,<tijd>,<setpoint x10>,<schedIdx>>
+  - id: zone_write
+    mode: queued
+    parameters:
+      zone: int  # 0-7
+    then:
+      - lambda: |-
+          int z = zone;
+          int sp = id(zone_pend)[z];
+          if (sp < 0)
+            return;
+          if (!id(emu_on).state || !tech_st505::emu().linked) {
+            ESP_LOGW("zone_set", "Zone %d: geen link met de L-8, later opnieuw", z + 1);
+            return;
+          }
+          if (id(zone_mode)[z] < 0) {
+            ESP_LOGW("zone_set", "Zone %d: zonemodus nog niet ontvangen, later opnieuw", z + 1);
+            return;
+          }
+          char buf[80];
+          snprintf(buf, sizeof(buf), "<LISTWY|1.0.0|0|%d,%d,%d,%d,%d>", 100 + z, id(zone_mode)[z],
+                   id(zone_time)[z], sp, id(zone_sched)[z]);
+          ESP_LOGI("zone_set", "Zone %d -> %s (poging %d)", z + 1, buf, id(zone_pend_tries)[z] + 1);
+          std::vector<uint8_t> p(buf, buf + strlen(buf));
+          tech_st505::emu().queue_custom(0x0049, p, false);
+          id(zone_pend_at)[z] = millis();
+          id(zone_pend_tries)[z]++;
+  - id: zone_request
+    mode: queued
+    parameters:
+      zone: int
+      temp: float
+    then:
+      - lambda: |-
+          id(zone_pend)[zone] = (int) lroundf(temp * 10.0f);
+          id(zone_pend_tries)[zone] = 0;
+      - script.execute:
+          id: zone_write
+          zone: !lambda return zone;
+
+switch:
+  # Aan: de bridge doet zich voor als TECH-internetmodule. Uit alleen voor foutzoeken.
+  - platform: template
+    name: "Verbinding met L-8"
+    id: emu_on
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+    entity_category: config
+    icon: mdi:lan-connect
+
+binary_sensor:
+  - platform: template
+    name: "Verbonden met L-8"
+    id: emu_link
+    device_class: connectivity
+    entity_category: diagnostic
+  # BOOT-knop: Bluetooth-wifi-instelling toestaan; 10 s vasthouden = fabrieksinstellingen.
+  - platform: gpio
+    id: boot_button
+    name: "BOOT-knop"
+    internal: true
+    pin:
+      number: GPIO9
+      inverted: true
+      mode: {input: true, pullup: true}
+      ignore_strapping_warning: true
+    on_click:
+      min_length: 10s
+      max_length: 60s
+      then:
+        - button.press: factory_reset_btn
+
+sensor:
+  - platform: uptime
+    name: "Uptime"
+    update_interval: 60s
+    entity_category: diagnostic
+  - platform: wifi_signal
+    name: "Wifi-signaal"
+    update_interval: 60s
+    entity_category: diagnostic
+  - platform: template
+    name: "Busframes ontvangen"
+    update_interval: 60s
+    entity_category: diagnostic
+    disabled_by_default: true
+    lambda: return tech_st505::emu().rx_frames;
+  - platform: template
+    name: "Busframes verzonden"
+    update_interval: 60s
+    entity_category: diagnostic
+    disabled_by_default: true
+    lambda: return tech_st505::emu().tx_frames;
+
+text_sensor:
+  - platform: version
+    name: "ESPHome-versie"
+    hide_timestamp: true
+  - platform: wifi_info
+    ip_address:
+      name: "IP-adres"
+
+button:
+  - platform: template
+    name: "Zones opnieuw ophalen"
+    icon: mdi:refresh
+    entity_category: config
+    on_press:
+      - lambda: tech_st505::emu().queue_init();
+  - platform: restart
+    name: "Herstarten"
+  - platform: factory_reset
+    id: factory_reset_btn
+    name: "Fabrieksinstellingen"
+    disabled_by_default: true

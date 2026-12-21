@@ -1,0 +1,21 @@
+# MQTT voor Domoticz, openHAB, ioBroker, Homey (MQTT-app), Node-RED enz.
+# Draait naast de Home Assistant-API.
+#
+# discovery staat aan in Home Assistant-formaat; Domoticz (MQTT Auto Discovery),
+# openHAB (HomeAssistant MQTT-binding) en ioBroker lezen dat formaat ook.
+# Gebruik je Home Assistant via de API, laat dit pakket dan uit: anders krijg
+# je elke entiteit dubbel in HA.
+#
+# Topics: <apparaatnaam>/<domein>/<object_id>/state, schrijven via .../command
+# (bijv. tech-l8/number/studie_gewenste_temperatuur/command met payload 21.5).
+# Status (online/offline) op <apparaatnaam>/status. De apparaatnaam is de
+# standaard-prefix, zodat meerdere bridges in één netwerk elkaar niet storen.
+mqtt:
+  broker: !secret mqtt_broker
+  username: !secret mqtt_username
+  password: !secret mqtt_password
+  discovery: true
+  discovery_retain: true
+  # Standaard herstart ESPHome na 15 min zonder broker; de bus-emulatie
+  # moet gewoon doorlopen, dus nooit herstarten om MQTT.
+  reboot_timeout: 0s

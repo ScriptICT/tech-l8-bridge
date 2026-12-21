@@ -1,0 +1,11 @@
+# Webpagina voor de verkoopversie van de bridge: zonder wachtwoord (alleen thuisnetwerk).
+# Voor gebruikers zonder domoticasysteem: temperaturen zien, setpoints en
+# installateursinstellingen aanpassen in de browser.
+# local: true zet de JavaScript in de firmware, zodat de pagina ook zonder
+# internet werkt (kost ~100 kB flash).
+web_server:
+  port: 80
+  version: 3
+  local: true
+  # geen firmware-upload via de webpagina (onversleuteld); OTA alleen via ESPHome
+  ota: false
