@@ -36,7 +36,7 @@ esphome:
   name_add_mac_suffix: true
   project:
     name: diy.tech-l8-bridge
-    version: "0.2.2"
+    version: "0.2.3"
   includes:
     - tech-l8/include/tech_l8_bridge.h  # vóór tech_l8.h: zenden via hardware-UART
     - tech-l8/include/tech_l8.h
@@ -142,6 +142,9 @@ ota:
 http_request:
   verify_ssl: true
   timeout: 30s
+  # GitHub stuurt de manifest door naar een zeer lange URL (release-assets...); de standaardbuffer van 512 bytes is te klein.
+  buffer_size_rx: 4096
+  buffer_size_tx: 2048
 
 update:
   - platform: http_request
